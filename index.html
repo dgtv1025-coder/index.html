@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SparkleBox TV</title>
+  <!-- HLS.js for .m3u8 streams -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <!-- Shaka Player for DASH (.mpd) & ClearKey DRM -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.11/shaka-player.compiled.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      color: #fff;
+      overflow: hidden;
+    }
+
+    /* Fullscreen Video */
+    #player-container {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 1;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+
+    /* Status / Error Toast */
+    #status-badge {
+      position: fixed;
+      top: 18px;
+      right: 22px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      z-index: 25;
+      display: none;
+    }
+
+    /* Number Pad OSD (Top Right) */
+    #number-osd {
+      position: fixed;
+      top: 24px;
+      right: 28px;
+      background: rgba(0, 0, 0, 0.85);
+      border: 2px solid #00e5ff;
+      color: #00e5ff;
+      font-size: 34px;
+      font-weight: 700;
+      padding: 8px 22px;
+      border-radius: 10px;
+      letter-spacing: 3px;
+      z-index: 40;
+      display: none;
+    }
+
+    /* DTH Style Bottom Info Bar */
+    #dth-infobar {
+      position: fixed;
+      bottom: 18px;
+      left: 24px;
+      right: 24px;
+      background: linear-gradient(90deg, rgba(10, 18, 36, 0.95) 0%, rgba(18, 34, 64, 0.92) 100%);
+      border: 1px solid rgba(0, 229, 255, 0.35);
+      border-left: 6px solid #00e5ff;
+      border-radius: 12px;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 20;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    #dth-infobar.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(20px);
+    }
+
+    .dth-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .dth-ch-num {
+      background: #00e5ff;
+      color: #04101f;
+      font-size: 24px;
+      font-weight: 800;
+      padding: 6px 14px;
+      border-radius: 8px;
+      min-width: 68px;
+      text-align: center;
+    }
+
+    .dth-logo {
+      width: 52px;
+      height: 52px;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.08);
+      object-fit: contain;
+      padding: 4px;
+    }
+
+    .dth-meta h2 {
+      font-size: 20px;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 4px;
+    }
+
+    .dth-meta p {
+      font-size: 13px;
+      color: #94a3b8;
+    }
+
+    .dth-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .dth-clock {
+      font-size: 18px;
+      font-weight: 600;
+      color: #e2e8f0;
+      margin-right: 10px;
+    }
+
+    .btn-pill {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-pill:focus, .btn-pill:hover {
+      background: #00e5ff;
+      color: #000;
+      outline: none;
+    }
+
+    /* Collapsible Left TV Guide Drawer */
+    #tv-guide {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 390px;
+      max-width: 88vw;
+      background: rgba(9, 14, 28, 0.96);
+      border-right: 1px solid rgba(0, 229, 255, 0.3);
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.25s ease;
+    }
+
+    #tv-guide.closed {
+      transform: translateX(-105%);
+    }
+
+    .guide-header {
+      padding: 14px 16px;
+      background: rgba(15, 23, 42, 0.95);
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .guide-header h3 {
+      font-size: 17px;
+      color: #00e5ff;
+      letter-spacing: 0.5px;
+    }
+
+    .guide-controls {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+
+    .guide-controls input, .guide-controls select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.2);
+      background: #1e293b;
+      color: #fff;
+      font-size: 13px;
+    }
+
+    #channel-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+
+    .ch-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      margin-bottom: 6px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+
+    .ch-item.active {
+      background: rgba(0, 229, 255, 0.18);
+      border-color: #00e5ff;
+    }
+
+    .ch-item:focus, .ch-item:hover {
+      background: rgba(0, 229, 255, 0.28);
+      border-color: #fff;
+      outline: none;
+    }
+
+    .ch-num-tag {
+      background: #1e293b;
+      color: #00e5ff;
+      font-weight: 700;
+      font-size: 13px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      min-width: 44px;
+      text-align: center;
+    }
+
+    .ch-item img {
+      width: 34px;
+      height: 34px;
+      object-fit: contain;
+      border-radius: 4px;
+      background: rgba(0,0,0,0.4);
+    }
+
+    .ch-info {
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .ch-title {
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ch-grp {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+
+    /* Modals (Playlist / Settings / Channel Number Edit) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.82);
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-box {
+      background: #0f172a;
+      border: 1px solid #00e5ff;
+      border-radius: 12px;
+      width: 460px;
+      max-width: 95vw;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.9);
+    }
+
+    .modal-box h3 {
+      color: #00e5ff;
+      margin-bottom: 14px;
+      font-size: 18px;
+    }
+
+    .form-group {
+      margin-bottom: 12px;
+    }
+
+    .form-group label {
+      display: block;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 5px;
+    }
+
+    .form-group input, .form-group select {
+      width: 100%;
+      padding: 10px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #fff;
+      font-size: 14px;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .btn-primary {
+      background: #00e5ff;
+      color: #04101f;
+      border: none;
+      padding: 9px 16px;
+      border-radius: 6px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-secondary {
+      background: #334155;
+      color: #fff;
+      border: none;
+      padding: 9px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Fullscreen Video Player -->
+  <div id="player-container" onclick="toggleInfoBar()">
+    <video id="video" autoplay playsinline></video>
+  </div>
+
+  <div id="status-badge">Loading stream...</div>
+  <div id="number-osd"></div>
+
+  <!-- Collapsible TV Guide Drawer -->
+  <aside id="tv-guide" class="closed">
+    <div class="guide-header">
+      <h3>SPARKLEBOX TV</h3>
+      <div style="display:flex; gap:6px;">
+        <button class="btn-pill" onclick="openPlaylistModal()">+ Playlist</button>
+        <button class="btn-pill" onclick="openSettingsModal()">Settings</button>
+        <button class="btn-pill" onclick="toggleGuide(false)">✕</button>
+      </div>
+    </div>
+    <div class="guide-controls">
+      <input type="text" id="search-input" placeholder="Search channels..." oninput="renderChannelList()" />
+      <select id="group-filter" onchange="renderChannelList()">
+        <option value="ALL">All Categories</option>
+      </select>
+    </div>
+    <div id="channel-list"></div>
+  </aside>
+
+  <!-- DTH Bottom Info Bar -->
+  <div id="dth-infobar">
+    <div class="dth-left">
+      <div class="dth-ch-num" id="bar-num">001</div>
+      <img id="bar-logo" class="dth-logo" src="" alt="" onerror="this.style.visibility='hidden'" />
+      <div class="dth-meta">
+        <h2 id="bar-title">No Channel Selected</h2>
+        <p id="bar-group">Press OK / Tap for Guide • Long-press channel to edit number</p>
+      </div>
+    </div>
+    <div class="dth-right">
+      <span class="dth-clock" id="dth-clock">12:00 PM</span>
+      <button class="btn-pill" onclick="toggleGuide(true)">TV Guide</button>
+      <button class="btn-pill" onclick="openPlaylistModal()">Playlist</button>
+      <button class="btn-pill" onclick="openSettingsModal()">Settings</button>
+    </div>
+  </div>
+
+  <!-- Add / Load Playlist Modal -->
+  <div id="playlist-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <h3>Load M3U / IPTV Playlist</h3>
+      <div class="form-group">
+        <label>M3U / M3U8 Playlist URL</label>
+        <input type="url" id="m3u-url-input" placeholder="https://example.com/playlist.m3u" />
+      </div>
+      <div class="form-group">
+        <label>Custom User-Agent (Optional - for restricted streams)</label>
+        <input type="text" id="ua-input" placeholder="Mozilla/5.0 or OTT Navigator" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeModals()">Cancel</button>
+        <button class="btn-primary" onclick="saveAndLoadPlaylist()">Load Channels</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <h3>SparkleBox TV Settings</h3>
+      <div class="form-group">
+        <label>Startup Behavior (TV Guide Visibility)</label>
+        <select id="setting-guide-startup">
+          <option value="closed">Hide TV Guide on Startup (Direct Live TV)</option>
+          <option value="open">Show TV Guide on Startup</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Startup Channel Mode</label>
+        <select id="setting-startup-mode">
+          <option value="last">Play Last Watched Channel</option>
+          <option value="fixed">Play Specific Channel Number</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Specific Startup Channel Number (if selected above)</label>
+        <input type="number" id="setting-fixed-num" placeholder="e.g. 1" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeModals()">Cancel</button>
+        <button class="btn-primary" onclick="saveSettings()">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Channel Number Modal -->
+  <div id="edit-num-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <h3 id="edit-num-title">Edit Channel Number</h3>
+      <div class="form-group">
+        <label>Assign New Channel Number</label>
+        <input type="number" id="edit-num-input" min="1" max="9999" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeModals()">Cancel</button>
+        <button class="btn-primary" onclick="confirmChannelNumberEdit()">Save Number</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_PLAYLIST = "https://iptv-org.github.io/iptv/countries/in.m3u";
+    let channels = [];
+    let currentChannel = null;
+    let hlsInstance = null;
+    let shakaInstance = null;
+    let infoBarTimer = null;
+    let numberBuffer = "";
+    let numberTimer = null;
+    let editingChannelId = null;
+
+    const video = document.getElementById("video");
+    const statusBadge = document.getElementById("status-badge");
+
+    // Clock update
+    setInterval(() => {
+      const now = new Date();
+      document.getElementById("dth-clock").textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }, 1000);
+
+    function showStatus(msg, isError = false) {
+      statusBadge.textContent = msg;
+      statusBadge.style.borderColor = isError ? "#ef4444" : "rgba(56, 189, 248, 0.5)";
+      statusBadge.style.color = isError ? "#fca5a5" : "#fff";
+      statusBadge.style.display = "block";
+      clearTimeout(statusBadge._timer);
+      statusBadge._timer = setTimeout(() => {
+        statusBadge.style.display = "none";
+      }, isError ? 5000 : 2500);
+    }
+
+    function showInfoBar() {
+      const bar = document.getElementById("dth-infobar");
+      bar.classList.remove("hidden");
+      clearTimeout(infoBarTimer);
+      infoBarTimer = setTimeout(() => {
+        if (document.getElementById("tv-guide").classList.contains("closed")) {
+          bar.classList.add("hidden");
+        }
+      }, 5000);
+    }
+
+    function toggleInfoBar() {
+      const bar = document.getElementById("dth-infobar");
+      if (bar.classList.contains("hidden")) {
+        showInfoBar();
+      } else {
+        bar.classList.add("hidden");
+      }
+    }
+
+    function toggleGuide(forceState) {
+      const guide = document.getElementById("tv-guide");
+      const shouldOpen = typeof forceState === "boolean" ? forceState : guide.classList.contains("closed");
+      if (shouldOpen) {
+        guide.classList.remove("closed");
+        showInfoBar();
+      } else {
+        guide.classList.add("closed");
+      }
+    }
+
+    // Parse M3U including #KODIPROP ClearKey DRM tags
+    function parseM3U(text) {
+      const lines = text.split(/\r?\n/);
+      const parsed = [];
+      const customNumbers = JSON.parse(localStorage.getItem("sb_custom_numbers") || "{}");
+
+      let name = "", group = "General", logo = "", drmType = null, drmKey = null;
+      let autoNum = 1;
+
+      for (let raw of lines) {
+        const line = raw.trim();
+        if (!line) continue;
+
+        if (line.startsWith("#EXTINF:")) {
+          name = line.substring(line.lastIndexOf(",") + 1).trim();
+          const grpMatch = line.match(/group-title="([^"]*)"/i);
+          const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+          group = grpMatch && grpMatch[1] ? grpMatch[1] : "General";
+          logo = logoMatch && logoMatch[1] ? logoMatch[1] : "";
+        } else if (line.startsWith("#KODIPROP:inputstream.adaptive.license_type=")) {
+          drmType = line.split("=")[1].trim();
+        } else if (line.startsWith("#KODIPROP:inputstream.adaptive.license_key=")) {
+          drmKey = line.split("=")[1].trim();
+        } else if (!line.startsWith("#") && (line.startsWith("http") || line.startsWith("rtsp"))) {
+          const id = btoa(unescape(encodeURIComponent(name + "_" + autoNum))).slice(0, 16);
+          const assignedNum = customNumbers[id] ? parseInt(customNumbers[id], 10) : autoNum;
+          parsed.push({
+            id,
+            num: assignedNum,
+            name: name || `Channel ${autoNum}`,
+            group,
+            logo,
+            url: line,
+            drmType,
+            drmKey
+          });
+          autoNum++;
+          drmType = null;
+          drmKey = null;
+        }
+      }
+
+      parsed.sort((a, b) => a.num - b.num);
+      return parsed;
+    }
+
+    async function loadPlaylist(url) {
+      showStatus("Loading playlist...");
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        channels = parseM3U(text);
+        if (!channels.length) throw new Error("No playable streams found in playlist");
+
+        populateCategories();
+        renderChannelList();
+        showStatus(`Loaded ${channels.length} channels`);
+
+        // Determine startup channel
+        const mode = localStorage.getItem("sb_startup_mode") || "last";
+        const fixedNum = parseInt(localStorage.getItem("sb_fixed_num") || "1", 10);
+        const lastId = localStorage.getItem("sb_last_channel_id");
+
+        let startCh = channels[0];
+        if (mode === "fixed") {
+          startCh = channels.find(c => c.num === fixedNum) || channels[0];
+        } else if (lastId) {
+          startCh = channels.find(c => c.id === lastId) || channels[0];
+        }
+
+        playChannel(startCh);
+      } catch (err) {
+        showStatus(`Playlist Error: ${err.message}`, true);
+        openPlaylistModal();
+      }
+    }
+
+    function populateCategories() {
+      const select = document.getElementById("group-filter");
+      const groups = ["ALL", ...new Set(channels.map(c => c.group))];
+      select.innerHTML = groups.map(g => `<option value="${g}">${g === "ALL" ? "All Categories" : g}</option>`).join("");
+    }
+
+    function renderChannelList() {
+      const container = document.getElementById("channel-list");
+      const query = document.getElementById("search-input").value.toLowerCase();
+      const selectedGroup = document.getElementById("group-filter").value;
+
+      const filtered = channels.filter(c => {
+        const matchGroup = selectedGroup === "ALL" || c.group === selectedGroup;
+        const matchSearch = c.name.toLowerCase().includes(query) || String(c.num).includes(query);
+        return matchGroup && matchSearch;
+      });
+
+      container.innerHTML = "";
+      filtered.forEach(ch => {
+        const div = document.createElement("div");
+        div.className = "ch-item" + (currentChannel && currentChannel.id === ch.id ? " active" : "");
+        div.tabIndex = 0;
+        div.innerHTML = `
+          <span class="ch-num-tag">${String(ch.num).padStart(3, '0')}</span>
+          <img src="${ch.logo}" onerror="this.style.display='none'" />
+          <div class="ch-info">
+            <div class="ch-title">${ch.name}</div>
+            <div class="ch-grp">${ch.group}</div>
+          </div>
+        `;
+
+        // Click / Enter plays channel
+        div.onclick = () => playChannel(ch);
+
+        // Long-press (touch or mouse hold) opens channel number editor
+        let pressTimer;
+        div.addEventListener("pointerdown", () => {
+          pressTimer = setTimeout(() => openEditNumModal(ch), 650);
+        });
+        div.addEventListener("pointerup", () => clearTimeout(pressTimer));
+        div.addEventListener("pointerleave", () => clearTimeout(pressTimer));
+        div.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          openEditNumModal(ch);
+        });
+
+        container.appendChild(div);
+      });
+    }
+
+    async function destroyPlayers() {
+      if (hlsInstance) {
+        hlsInstance.destroy();
+        hlsInstance = null;
+      }
+      if (shakaInstance) {
+        await shakaInstance.destroy();
+        shakaInstance = null;
+      }
+      video.removeAttribute("src");
+      video.load();
+    }
+
+    async function playChannel(ch) {
+      if (!ch) return;
+      currentChannel = ch;
+      localStorage.setItem("sb_last_channel_id", ch.id);
+
+      // Update DTH Bar
+      document.getElementById("bar-num").textContent = String(ch.num).padStart(3, "0");
+      document.getElementById("bar-title").textContent = ch.name;
+      document.getElementById("bar-group").textContent = `${ch.group} • Live`;
+      const logoEl = document.getElementById("bar-logo");
+      if (ch.logo) {
+        logoEl.src = ch.logo;
+        logoEl.style.visibility = "visible";
+      } else {
+        logoEl.style.visibility = "hidden";
+      }
+
+      showInfoBar();
+      renderChannelLi      renderChannelList();
+      showStatus(`Tuning: ${ch.name}`);
+
+      await destroyPlayers();
+
+      const url = ch.url;
+      const isDashOrDrm = url.includes(".mpd") || (ch.drmType && ch.drmType.toLowerCase().includes("clearkey"));
+
+      if (isDashOrDrm && window.shaka) {
+        shaka.polyfill.installAll();
+        shakaInstance = new shaka.Player(video);
+
+        if (ch.drmKey && ch.drmKey.includes(":")) {
+          const [kid, key] = ch.drmKey.split(":");
+          shakaInstance.configure({
+            drm: {
+              clearKeys: { [kid.trim()]: key.trim() }
+            }
+          });
+        }
+
+        shakaInstance.addEventListener("error", (e) => {
+          showStatus(`DRM/Stream Error: ${e.detail.code}`, true);
+        });
+
+        try {
+          await shakaInstance.load(url);
+          video.play().catch(() => {});
+        } catch (e) {
+          showStatus(`Playback failed (${e.code || "Stream Error"})`, true);
+        }
+      } else if (url.includes(".m3u8") && Hls.isSupported()) {
+        hlsInstance = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true
+        });
+        hlsInstance.loadSource(url);
+        hlsInstance.attachMedia(video);
+        hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.play().catch(() => {});
+        });
+        hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+          if (data.fatal) {
+            showStatus(`Stream Error: ${data.details}`, true);
+          }
+        });
+      } else {
+        // Direct MP4 / MKV / Native HLS fallback
+        video.src = url;
+        video.play().catch(() => {
+          showStatus("Tap screen to unmute/start playback", true);
+        });
+      }
+    }
+
+    // Channel Zapping & Remote D-Pad / Number Pad Handler
+    document.addEventListener("keydown", (e) => {
+      const anyModalOpen = document.querySelector(".modal-backdrop.open");
+      if (anyModalOpen) {
+        if (e.key === "Escape" || e.key === "Backspace") closeModals();
+        return;
+      }
+
+      const guideClosed = document.getElementById("tv-guide").classList.contains("closed");
+
+      // Number Pad 0-9 Direct Channel Jump
+      if (e.key >= "0" && e.key <= "9" && document.activeElement.tagName !== "INPUT") {
+        numberBuffer += e.key;
+        const osd = document.getElementById("number-osd");
+        osd.textContent = numberBuffer;
+        osd.style.display = "block";
+
+        clearTimeout(numberTimer);
+        numberTimer = setTimeout(() => {
+          const targetNum = parseInt(numberBuffer, 10);
+          const found = channels.find(c => c.num === targetNum);
+          if (found) {
+            playChannel(found);
+          } else {
+            showStatus(`Channel ${targetNum} not found`, true);
+          }
+          numberBuffer = "";
+          osd.style.display = "none";
+        }, 1400);
+        return;
+      }
+
+      if (guideClosed) {
+        if (e.key === "ArrowUp" || e.key === "ChannelUp") {
+          zapChannel(1);
+        } else if (e.key === "ArrowDown" || e.key === "ChannelDown") {
+          zapChannel(-1);
+        } else if (e.key === "Enter" || e.key === "ArrowLeft") {
+          toggleGuide(true);
+        } else if (e.key === "ArrowRight" || e.key === "Info") {
+          showInfoBar();
+        }
+      } else {
+        if (e.key === "Escape" || e.key === "Backspace") {
+          toggleGuide(false);
+        }
+      }
+    });
+
+    function zapChannel(step) {
+      if (!channels.length || !currentChannel) return;
+      const idx = channels.findIndex(c => c.id === currentChannel.id);
+      const nextIdx = (idx + step + channels.length) % channels.length;
+      playChannel(channels[nextIdx]);
+    }
+
+    // Modals Logic
+    function openPlaylistModal() {
+      document.getElementById("m3u-url-input").value = localStorage.getItem("sb_playlist_url") || "";
+      document.getElementById("playlist-modal").classList.add("open");
+    }
+
+    function saveAndLoadPlaylist() {
+      const url = document.getElementById("m3u-url-input").value.trim();
+      if (!url) return;
+      localStorage.setItem("sb_playlist_url", url);
+      closeModals();
+      loadPlaylist(url);
+    }
+
+    function openSettingsModal() {
+      document.getElementById("setting-guide-startup").value = localStorage.getItem("sb_guide_startup") || "closed";
+      document.getElementById("setting-startup-mode").value = localStorage.getItem("sb_startup_mode") || "last";
+      document.getElementById("setting-fixed-num").value = localStorage.getItem("sb_fixed_num") || "1";
+      document.getElementById("settings-modal").classList.add("open");
+    }
+
+    function saveSettings() {
+      localStorage.setItem("sb_guide_startup", document.getElementById("setting-guide-startup").value);
+      localStorage.setItem("sb_startup_mode", document.getElementById("setting-startup-mode").value);
+      localStorage.setItem("sb_fixed_num", document.getElementById("setting-fixed-num").value || "1");
+      closeModals();
+      showStatus("Settings saved");
+    }
+
+    function openEditNumModal(ch) {
+      editingChannelId = ch.id;
+      document.getElementById("edit-num-title").textContent = `Edit Number: ${ch.name}`;
+      document.getElementById("edit-num-input").value = ch.num;
+      document.getElementById("edit-num-modal").classList.add("open");
+    }
+
+    function confirmChannelNumberEdit() {
+      const newNum = parseInt(document.getElementById("edit-num-input").value, 10);
+      if (!newNum || !editingChannelId) return;
+
+      const customNumbers = JSON.parse(localStorage.getItem("sb_custom_numbers") || "{}");
+      customNumbers[editingChannelId] = newNum;
+      localStorage.setItem("sb_custom_numbers", JSON.stringify(customNumbers));
+
+      const ch = channels.find(c => c.id === editingChannelId);
+      if (ch) ch.num = newNum;
+      channels.sort((a, b) => a.num - b.num);
+
+      if (currentChannel && currentChannel.id === editingChannelId) {
+        document.getElementById("bar-num").textContent = String(newNum).padStart(3, "0");
+      }
+
+      renderChannelList();
+      closeModals();
+      showStatus(`Channel number updated to ${newNum}`);
+    }
+
+    function closeModals() {
+      document.querySelectorAll(".modal-backdrop").forEach(m => m.classList.remove("open"));
+    }
+
+    // Boot App
+    window.addEventListener("DOMContentLoaded", () => {
+      const guideStartup = localStorage.getItem("sb_guide_startup") || "closed";
+      toggleGuide(guideStartup === "open");
+
+      const savedUrl = localStorage.getItem("sb_playlist_url") || DEFAULT_PLAYLIST;
+      loadPlaylist(savedUrl);
+    });
+  </script>
+</body>
+</html>
